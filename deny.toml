@@ -30,6 +30,9 @@ ignore = false
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+# sbpl brings strum_macros (syn 2) beside thiserror-impl and serde_derive
+# (syn 3); both run at build time only.
+skip = [{ crate = "syn@2" }]
 allow-wildcard-paths = true
 
 [sources]

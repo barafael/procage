@@ -65,23 +65,10 @@ pub fn quote(value: &[u8]) -> Result<String, EscapeError> {
     let text = core::str::from_utf8(value).map_err(|e| EscapeError::NotUtf8 {
         at: e.valid_up_to(),
     })?;
-    if let Some(at) = value.iter().position(|&b| b < 0x20 || b == 0x7f) {
-        return Err(EscapeError::ControlCharacter {
-            at,
-            byte: value[at],
-        });
-    }
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    Ok(out)
+    ::sbpl::ops::try_quote(text).map_err(|e| EscapeError::ControlCharacter {
+        at: e.offset,
+        byte: value[e.offset],
+    })
 }
 
 /// A filter of an emitted rule. String-bearing variants hold the raw value;

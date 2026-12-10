@@ -100,30 +100,12 @@ pub fn decode_sbpl_string(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Every quoted string in a profile line, decoded; `None` if any is
-/// malformed or a quote is unbalanced.
-pub fn quoted_strings(line: &str) -> Option<Vec<Vec<u8>>> {
-    let mut out = Vec::new();
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'"' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() && bytes[i] != b'"' {
-                if bytes[i] == b'\\' {
-                    i += 1;
-                }
-                i += 1;
-            }
-            if i >= bytes.len() {
-                return None;
-            }
-            out.push(decode_sbpl_string(&line[start..=i])?);
-        }
-        i += 1;
-    }
-    Some(out)
+/// The profile as `sbpl` reads it, which must be without a syntax error.
+pub fn parsed(profile: &str) -> ::sbpl::ops::Analysis {
+    let tree = ::sbpl::parse(profile);
+    let errors: Vec<_> = tree.errors().collect();
+    assert!(errors.is_empty(), "{errors:#?}\n{profile}");
+    ::sbpl::ops::analyze(&tree)
 }
 
 pub fn path(s: &str) -> AbsPath {

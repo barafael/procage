@@ -47,76 +47,72 @@ fn quoting_round_trips_or_refuses() {
     );
 }
 
-/// The line with every quoted string removed.
-fn outside_quotes(line: &str) -> String {
-    let mut out = String::new();
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            while let Some(d) = chars.next() {
-                match d {
-                    '\\' => {
-                        chars.next();
-                    }
-                    '"' => break,
-                    _ => {}
-                }
-            }
-            out.push_str("\"\"");
-        } else {
-            out.push(c);
-        }
-    }
-    out.push('\n');
-    out
-}
-
 #[test]
 fn a_hostile_directory_name_stays_one_subpath() {
     let name = "/tmp/a\"b(c)*?[d]\\e) (allow default) (with no-sandbox";
     let mut p = Policy::default();
     p.fs.push(subpath(Access::Read, name));
     let plan = seatbelt_plan(&p, &LowerOptions::default());
-    let line = plan
-        .profile
-        .lines()
-        .find(|l| l.contains("tmp/a"))
-        .expect("the rule is emitted");
-    assert!(line.starts_with("(allow file-read* (subpath \""));
-    assert!(!line.contains("(regex"));
-    assert_eq!(quoted_strings(line), Some(vec![name.as_bytes().to_vec()]));
-    // Outside quoted strings, the profile holds no syntax from the name.
-    let syntax: String = plan.profile.lines().map(outside_quotes).collect();
+    let analysis = parsed(&plan.profile);
+    let holding: Vec<_> = analysis
+        .rules
+        .iter()
+        .flat_map(|rule| rule.filters.iter().map(move |filter| (rule, filter)))
+        .filter(|(_, filter)| filter.args.iter().any(|arg| arg.as_str() == Some(name)))
+        .collect();
+    let [(rule, filter)] = holding.as_slice() else {
+        panic!("{holding:#?}");
+    };
+    assert_eq!(rule.effect, ::sbpl::ops::Effect::Allow);
+    assert_eq!(rule.operations[0].name, "file-read*");
+    assert_eq!(filter.name, "subpath");
+    // The profile holds no syntax from the name.
+    assert!(!analysis.has_rule(::sbpl::ops::Effect::Allow, true));
     assert!(
-        !syntax.contains("(allow default") && !syntax.contains("(with no-sandbox"),
-        "{syntax}"
+        analysis
+            .rules
+            .iter()
+            .flat_map(|rule| &rule.modifiers)
+            .all(|modifier| modifier.name != "no-sandbox")
     );
 }
 
 #[test]
-fn every_quoted_string_in_every_reference_profile_is_well_formed() {
+fn every_reference_profile_is_clean_sbpl() {
+    use ::sbpl::lint::{LintOptions, lint};
+    use ::sbpl::{DiagnosticCode, Severity};
+
     for (name, policy) in reference_policies() {
         let Ok(Plan::Seatbelt(plan)) = lower(&policy, Target::MacOs, &allow_all()) else {
             panic!("{name}");
         };
-        for line in plan.profile.lines() {
-            assert!(quoted_strings(line).is_some(), "{name}: {line}");
+        let analysis = parsed(&plan.profile);
+        for rule in &analysis.rules {
             // The only modifiers: the default's message, and a quiet deny's
-            // `(with no-report)` at the end of the line (base V3).
-            let with = line.matches("(with").count();
-            assert!(
-                with == 0
-                    || line.starts_with("(deny default (with message ")
-                    || (with == 1
-                        && line.starts_with("(deny ")
-                        && line.ends_with(" (with no-report))")),
-                "{name}: {line}"
-            );
-            assert!(
-                !line.contains("no-sandbox") && !line.contains("no-profile"),
-                "{name}: {line}"
-            );
+            // `(with no-report)` (base V3).
+            for modifier in &rule.modifiers {
+                assert!(
+                    rule.effect == ::sbpl::ops::Effect::Deny
+                        && matches!(
+                            (rule.default, modifier.name.as_str()),
+                            (true, "message") | (false, "no-report")
+                        ),
+                    "{name}: {}",
+                    ::sbpl::ops::render_rule(rule)
+                );
+            }
         }
+        let findings: Vec<_> = lint(
+            &::sbpl::parse(&plan.profile),
+            &analysis,
+            LintOptions::default(),
+        )
+        .into_iter()
+        .filter(|finding| finding.severity != Severity::Info)
+        // procage writes `(regex "…")`.
+        .filter(|finding| finding.code != DiagnosticCode::PlainStringRegex)
+        .collect();
+        assert!(findings.is_empty(), "{name}: {findings:#?}");
     }
 }
 
